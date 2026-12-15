@@ -97,6 +97,7 @@ export function bindHandleReattachResult(sessionBag: ConnectPanePtySession): voi
     }
     // Bump generation only after ownership admission so superseded results cannot cancel current snapshot prepaint.
     session.authoritativeReattachGeneration += 1
+    const reattachGeneration = session.authoritativeReattachGeneration
     const connectResult =
       result && typeof result === 'object' && 'id' in result ? (result as PtyConnectResult) : null
     if (connectResult?.incarnationId) {
@@ -289,6 +290,7 @@ export function bindHandleReattachResult(sessionBag: ConnectPanePtySession): voi
       connectResult,
       ptyId,
       attemptGeneration,
+      reattachGeneration,
       prefetchedParkModelSnapshot,
       revealFollowsTerminalPark,
       shouldApplyStructuralPayload,

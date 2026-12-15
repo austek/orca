@@ -12,16 +12,50 @@ type BrowserAgentCursorSink = {
 }
 
 const activePageIds = new Set<string>()
+/** Monotonic per-page generation bumped on active/inactive transitions to fence cached and pending pointers. */
+const activityGenerationByPage = new Map<string, number>()
 /** The SSH host driving a page through the desktop browser bridge, by its label. */
 const controllerHostByPage = new Map<string, string>()
 /** Activity no chat claimed: older CLIs, remote hosts and terminal agents. */
 const lastUnclaimedPageIdByWorktree = new Map<string, string>()
 const lastPageIdByChatSession = new Map<string, string>()
-const lastCursorByPage = new Map<string, BrowserAgentCursorEvent>()
+const lastCursorByPage = new Map<string, { event: BrowserAgentCursorEvent; generation: number }>()
+const pendingCursorByPage = new Map<
+  string,
+  { event: BrowserAgentCursorEvent; generation: number; at: number }
+>()
 const sinksByPage = new Map<string, BrowserAgentCursorSink>()
 const listeners = new Set<() => void>()
 
 const MAX_TRACKED_LAST_PAGES = 200
+/** Cap how long a pre-activation streamed pointer can wait for its matching active snapshot. */
+const PENDING_CURSOR_MAX_AGE_MS = 1200
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
+
+function setBoundedPendingCursor(
+  browserPageId: string,
+  entry: { event: BrowserAgentCursorEvent; generation: number; at: number }
+): void {
+  pendingCursorByPage.delete(browserPageId)
+  pendingCursorByPage.set(browserPageId, entry)
+  for (const [pageId, candidate] of pendingCursorByPage) {
+    if (entry.at - candidate.at > PENDING_CURSOR_MAX_AGE_MS) {
+      pendingCursorByPage.delete(pageId)
+    } else {
+      break
+    }
+  }
+  while (pendingCursorByPage.size > MAX_TRACKED_LAST_PAGES) {
+    const oldest = pendingCursorByPage.keys().next().value
+    if (oldest === undefined) {
+      break
+    }
+    pendingCursorByPage.delete(oldest)
+  }
+}
 
 function setBoundedLastPage(map: Map<string, string>, key: string, browserPageId: string): void {
   map.delete(key)
@@ -54,7 +88,29 @@ export function setBrowserAgentPageActive(
   controllerHostLabel?: string,
   agentSessionId?: string
 ): void {
+  const wasActive = activePageIds.has(browserPageId)
+  const prevGeneration = activityGenerationByPage.get(browserPageId) ?? 0
+  let promotedPending: BrowserAgentCursorEvent | null = null
   if (active) {
+    let currentGeneration = prevGeneration
+    if (!wasActive) {
+      currentGeneration = prevGeneration + 1
+      activityGenerationByPage.set(browserPageId, currentGeneration)
+      lastCursorByPage.delete(browserPageId)
+      const pending = pendingCursorByPage.get(browserPageId)
+      pendingCursorByPage.delete(browserPageId)
+      if (
+        pending &&
+        pending.generation === prevGeneration &&
+        nowMs() - pending.at <= PENDING_CURSOR_MAX_AGE_MS
+      ) {
+        promotedPending = { ...pending.event, press: false, awaitsArrival: false }
+        lastCursorByPage.set(browserPageId, {
+          event: promotedPending,
+          generation: currentGeneration
+        })
+      }
+    }
     activePageIds.add(browserPageId)
     if (controllerHostLabel) {
       controllerHostByPage.set(browserPageId, controllerHostLabel)
@@ -67,11 +123,19 @@ export function setBrowserAgentPageActive(
       setBoundedLastPage(lastUnclaimedPageIdByWorktree, worktreeId, browserPageId)
     }
   } else {
+    if (wasActive) {
+      activityGenerationByPage.set(browserPageId, prevGeneration + 1)
+    }
     activePageIds.delete(browserPageId)
     controllerHostByPage.delete(browserPageId)
     lastCursorByPage.delete(browserPageId)
+    pendingCursorByPage.delete(browserPageId)
   }
-  sinksByPage.get(browserPageId)?.setActive(active)
+  const sink = sinksByPage.get(browserPageId)
+  sink?.setActive(active)
+  if (active && promotedPending) {
+    sink?.show(promotedPending)
+  }
   notify()
 }
 
@@ -83,6 +147,9 @@ export function mirrorBrowserAgentPageActive(
 ): void {
   if (activePageIds.has(browserPageId) !== active) {
     setBrowserAgentPageActive(browserPageId, active, worktreeId)
+  } else if (!active) {
+    // A newer inactive snapshot supersedes any earlier unconfirmed pointer for this page.
+    pendingCursorByPage.delete(browserPageId)
   }
 }
 
@@ -103,7 +170,20 @@ export function createStreamedBrowserAgentCursor(
 
 /** Answers whether a mounted, visible page took the cursor; false means nobody will see it. */
 export function showBrowserAgentCursor(event: BrowserAgentCursorEvent): boolean {
-  lastCursorByPage.set(event.browserPageId, event)
+  const active = activePageIds.has(event.browserPageId)
+  const generation = activityGenerationByPage.get(event.browserPageId) ?? 0
+  if (!active) {
+    // Never relight an inactive/stopped page; stash streamed points briefly in case activation arrives right after.
+    if (!event.awaitsArrival) {
+      setBoundedPendingCursor(event.browserPageId, {
+        event,
+        generation,
+        at: nowMs()
+      })
+    }
+    return false
+  }
+  lastCursorByPage.set(event.browserPageId, { event, generation })
   return sinksByPage.get(event.browserPageId)?.show(event) ?? false
 }
 
@@ -115,9 +195,12 @@ export function attachBrowserAgentCursorSink(
   sinksByPage.set(browserPageId, sink)
   const active = activePageIds.has(browserPageId)
   sink.setActive(active)
-  const last = lastCursorByPage.get(browserPageId)
-  if (last && active) {
-    sink.show({ ...last, press: false, awaitsArrival: false })
+  if (active) {
+    const generation = activityGenerationByPage.get(browserPageId) ?? 0
+    const last = lastCursorByPage.get(browserPageId)
+    if (last && last.generation === generation) {
+      sink.show({ ...last.event, press: false, awaitsArrival: false })
+    }
   }
   return () => {
     if (sinksByPage.get(browserPageId) === sink) {
@@ -167,6 +250,8 @@ export function forgetBrowserAgentPage(browserPageId: string): void {
   let changed = activePageIds.delete(browserPageId)
   changed = controllerHostByPage.delete(browserPageId) || changed
   lastCursorByPage.delete(browserPageId)
+  pendingCursorByPage.delete(browserPageId)
+  activityGenerationByPage.delete(browserPageId)
   for (const [sessionId, pageId] of lastPageIdByChatSession) {
     if (pageId === browserPageId) {
       lastPageIdByChatSession.delete(sessionId)

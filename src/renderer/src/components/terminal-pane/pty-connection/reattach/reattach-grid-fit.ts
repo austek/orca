@@ -2,10 +2,32 @@ import type { ManagedPane } from '@/lib/pane-manager/pane-manager-types'
 import { isRemoteRuntimePtyId } from '../../../../../../shared/remote-runtime/remote-runtime-pty-id'
 import { safeFitAndThen } from '@/lib/pane-manager/terminal-fit/pane-fit'
 import { getFitOverrideForPty } from '@/lib/pane-manager/terminal-fit/mobile-fit-overrides'
+import {
+  isPaneAwaitingWebglAddon,
+  isPanePendingWebglRefit
+} from '@/lib/pane-manager/terminal-rendering/pane-webgl-renderer'
+import { watchPostWebglFitRecovery } from '../deferred-webgl-connect-wait'
 import { resolvePositiveTerminalDimensions } from '../../snapshots/terminal-snapshot-replay-paint'
 
 import type { ReattachPayloadContext } from './reattach-payload-context'
 import type { ReattachPayloadSession } from './reattach-payload-session'
+
+/** Resize xterm to capture geometry before replay while suppressing PTY resize forwarding (#7279). */
+export function resizeTerminalForStructuralReplay(
+  session: Pick<ReattachPayloadSession, 'pane' | 'suppressStructuralReplayPtyResize'>,
+  cols: number,
+  rows: number
+): void {
+  if (session.pane.terminal.cols === cols && session.pane.terminal.rows === rows) {
+    return
+  }
+  session.suppressStructuralReplayPtyResize = true
+  try {
+    session.pane.terminal.resize(cols, rows)
+  } finally {
+    session.suppressStructuralReplayPtyResize = false
+  }
+}
 
 /** Records a too-wide alt frame the reattach replay omitted, keyed by its capture width. */
 export function noteReattachAltFrameSkip(
@@ -23,13 +45,29 @@ export function noteReattachAltFrameSkip(
 function createDeferredReattachContinuation(
   session: ReattachPayloadSession,
   gridPush: { shouldContinue: () => boolean; continuation: () => void },
-  skippedAltFrameCaptureCols: number | null
+  skippedAltFrameCaptureCols: number | null,
+  reattachGeneration: number | undefined
 ): () => void {
   return () => {
     gridPush.continuation()
+    if (!gridPush.shouldContinue() || skippedAltFrameCaptureCols === null) {
+      return
+    }
     // Why: a fit that lands back on the capture grid sends only a same-size SIGWINCH, which apps like OpenTUI ignore; the model still holds the omitted frame.
-    if (gridPush.shouldContinue() && skippedAltFrameCaptureCols === session.pane.terminal.cols) {
+    if (skippedAltFrameCaptureCols === session.pane.terminal.cols) {
       session.markHiddenOutputRestoreNeeded()
+      return
+    }
+    // A provisional DOM fit before late WebGL attach can miss the capture width; retain it until final WebGL fit lands.
+    if (isPaneAwaitingWebglAddon(session.pane) || isPanePendingWebglRefit(session.pane)) {
+      watchPostWebglFitRecovery(session, {
+        isStillCurrent: () =>
+          gridPush.shouldContinue() &&
+          (reattachGeneration === undefined ||
+            session.authoritativeReattachGeneration === reattachGeneration),
+        shouldRecover: (cols) => cols === skippedAltFrameCaptureCols,
+        recover: () => session.markHiddenOutputRestoreNeeded()
+      })
     }
   }
 }
@@ -83,7 +121,8 @@ export async function fitReattachedPaneToGrid(
   const continuation = createDeferredReattachContinuation(
     session,
     gridPush,
-    ctx.skippedAltFrameCaptureCols
+    ctx.skippedAltFrameCaptureCols,
+    ctx.reattachGeneration
   )
   const fit = safeFitAndThen(session.pane, 'reattach-pty-resize', continuation, {
     shouldContinue: gridPush.shouldContinue,

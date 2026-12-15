@@ -1,6 +1,10 @@
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import { isResourceWindowVisible } from '../../../window/visibility/resource-view-admission'
-import { isFiniteNumber, readPageViewport } from './agent-page-viewport'
+import {
+  isFiniteNumber,
+  resolveAgentPointerViewport,
+  type CachedPageViewport
+} from './agent-page-viewport'
 import { isAgentRpcCaller } from '../../../runtime/rpc/callers/rpc-caller-identity'
 import {
   BROWSER_AGENT_ACTIVITY_CHANNEL,
@@ -35,6 +39,10 @@ type PageActivity = {
   commands: number
   /** An agent command is running now; only its pointer input shows the cursor. */
   executing: boolean
+  /** Bumped on each command execution; fences async viewport reads against later commands. */
+  generation: number
+  /** Viewport from the preceding move in the same command generation, reused for fire-and-forget presses. */
+  lastViewport: CachedPageViewport | null
   idleTimer: ReturnType<typeof setTimeout> | null
   /** The SSH host whose command marked the page last, if it came through the desktop bridge. */
   controller: RemoteCliBrowserController | null
@@ -71,6 +79,19 @@ const NOT_AN_AGENT: AgentCommandLease = {
   end: () => {}
 }
 
+const createPageActivity = (
+  controller: RemoteCliBrowserController | null = null,
+  agentSessionId: string | undefined = undefined
+): PageActivity => ({
+  commands: 0,
+  executing: false,
+  generation: 0,
+  lastViewport: null,
+  idleTimer: null,
+  controller,
+  agentSessionId
+})
+
 /** Which pages an agent drives, and the show-before-act handshake for its pointer. */
 export class BrowserAgentActivity {
   private readonly pages = new Map<string, PageActivity>()
@@ -92,13 +113,7 @@ export class BrowserAgentActivity {
     }
     let page = this.pages.get(browserPageId)
     if (!page) {
-      page = {
-        commands: 0,
-        executing: false,
-        idleTimer: null,
-        controller: null,
-        agentSessionId: undefined
-      }
+      page = createPageActivity()
       this.pages.set(browserPageId, page)
       this.deps.onPageActiveChanged?.(browserPageId)
     }
@@ -126,6 +141,8 @@ export class BrowserAgentActivity {
     return {
       agent: true,
       run: async (execute) => {
+        owned.generation += 1
+        owned.lastViewport = null
         owned.executing = true
         try {
           return await execute()
@@ -147,13 +164,7 @@ export class BrowserAgentActivity {
     if (!from || (existing && existing.commands > 0)) {
       return
     }
-    const page = existing ?? {
-      commands: 0,
-      executing: false,
-      idleTimer: null,
-      controller: from.controller,
-      agentSessionId: from.agentSessionId
-    }
+    const page = existing ?? createPageActivity(from.controller, from.agentSessionId)
     this.restartIdleWindow(toPageId, page)
     if (!existing) {
       this.pages.set(toPageId, page)
@@ -233,18 +244,25 @@ export class BrowserAgentActivity {
       return
     }
     const browserPageId = this.deps.pageIdForGuest(guest.id)
-    if (!browserPageId || !this.isExecuting(browserPageId)) {
+    const page = browserPageId ? this.pages.get(browserPageId) : undefined
+    if (!browserPageId || !page?.executing) {
       return
     }
+    const commandGeneration = page.generation
     const pageRenderer = this.deps.rendererForPage(browserPageId)
     const renderer = pageRenderer && !pageRenderer.isDestroyed() ? pageRenderer : null
     // Only a page with no window here streams its cursor: its row carries the agent mark that clears it.
     if (!renderer && !this.cursorWatchers.has(browserPageId)) {
       return
     }
-    const viewport = await readPageViewport(guest)
-    // The agent's mark may have cleared during the async viewport read; drop obsolete pointers for both local and streamed viewers.
-    if (!viewport || !this.isExecuting(browserPageId)) {
+    const viewport = await resolveAgentPointerViewport({
+      guest,
+      page,
+      commandGeneration,
+      press,
+      currentPage: () => this.pages.get(browserPageId)
+    })
+    if (!viewport) {
       return
     }
     const point: BrowserAgentPointerPoint = {

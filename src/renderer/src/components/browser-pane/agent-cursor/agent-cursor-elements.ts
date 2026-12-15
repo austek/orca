@@ -1,6 +1,25 @@
 import { AGENT_CURSOR_GLYPH_PATH } from './agent-cursor-glyph'
 import { CURSOR_REST_HEADING_DEG, type CursorPoint } from './agent-cursor-path'
 
+export type AgentCursorController = {
+  /** Moves to a point in layer px; `onArrived(sequence)` fires once it has landed. */
+  moveTo: (target: CursorPoint, sequence: number) => void
+  /** Plays the press ring at the cursor's tip. */
+  press: () => void
+  /** Whether any press ring animation is still playing inside `layer`. */
+  hasActivePressRings: () => boolean
+  /** Fades in or out without moving. Hidden cursors snap to their next target. */
+  setVisible: (visible: boolean) => void
+  destroy: () => void
+}
+
+export type AgentCursorOptions = {
+  onArrived: (sequence: number) => void
+  reducedMotion: () => boolean
+  onHidden?: () => void
+  onPressRingsSettled?: () => void
+}
+
 const PRESS_RING_MS = 450
 const HIDDEN_SCALE = 0.4
 const HIDDEN_BLUR_PX = 5
@@ -29,12 +48,26 @@ export function createCursorElement(layer: HTMLElement): {
 export function playPressRing(
   layer: HTMLElement,
   point: CursorPoint,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  onSettled?: () => void
 ): void {
   const ring = document.createElement('div')
   ring.className = 'browser-agent-cursor-ring'
   ring.style.transform = `translate3d(${point.x}px, ${point.y}px, 0)`
   layer.appendChild(ring)
+  let settled = false
+  const settle = (): void => {
+    if (settled) {
+      return
+    }
+    settled = true
+    ring.remove()
+    onSettled?.()
+  }
+  if (typeof ring.animate !== 'function') {
+    settle()
+    return
+  }
   const keyframes = reducedMotion
     ? [{ opacity: 0.6 }, { opacity: 0 }]
     : [
@@ -45,8 +78,37 @@ export function playPressRing(
     duration: PRESS_RING_MS,
     easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)'
   })
-  animation.onfinish = () => ring.remove()
-  animation.oncancel = () => ring.remove()
+  animation.onfinish = settle
+  animation.oncancel = settle
+}
+
+/** Tracks active press-ring animations inside `layer` so layer removal waits for actual animation end. */
+export function createPressRingTracker(
+  layer: HTMLElement,
+  onSettled?: () => void
+): {
+  play: (point: CursorPoint, reducedMotion: boolean) => void
+  hasActive: () => boolean
+  reset: () => void
+} {
+  let active = 0
+  let disposed = false
+  return {
+    play: (point, reducedMotion) => {
+      active += 1
+      playPressRing(layer, point, reducedMotion, () => {
+        active = Math.max(0, active - 1)
+        if (!disposed && active === 0) {
+          onSettled?.()
+        }
+      })
+    },
+    hasActive: () => active > 0,
+    reset: () => {
+      disposed = true
+      active = 0
+    }
+  }
 }
 
 /** Fades in from a smaller, blurred cursor; squashes across the travel axis; turns to its heading. */

@@ -40,6 +40,8 @@ export function projectIpcPtyConnectResult(
       sessionExpired: spawnResult.sessionExpired,
       coldRestore: spawnResult.coldRestore,
       replay: spawnResult.replay,
+      ...(spawnResult.replayCols !== undefined ? { replayCols: spawnResult.replayCols } : {}),
+      ...(spawnResult.replayRows !== undefined ? { replayRows: spawnResult.replayRows } : {}),
       pendingEscapeTailAnsi: spawnResult.pendingEscapeTailAnsi,
       ...(spawnResult.startupCwdFallback
         ? { startupCwdFallback: spawnResult.startupCwdFallback }

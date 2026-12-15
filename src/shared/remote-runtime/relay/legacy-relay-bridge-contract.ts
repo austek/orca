@@ -13,7 +13,7 @@ export type LegacyRelayBridgedPane = {
 
 export type LegacyRelayBridgeAttachResult =
   /** `acquisitionId` names this viewer; detach releases only it, never a successor's. */
-  | { status: 'attached'; replay: string; acquisitionId: number }
+  | { status: 'attached'; replay: string; acquisitionId: number; cols?: number; rows?: number }
   /** The relay answered that the terminal is gone, or no relay for the host can be holding it. */
   | { status: 'exited' }
   /** The bridge serves no such terminal (a Windows host, an unknown id). */

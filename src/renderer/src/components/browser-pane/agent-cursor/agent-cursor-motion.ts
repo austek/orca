@@ -17,7 +17,15 @@ import {
   VISIBILITY
 } from './agent-cursor-spring'
 import { planCursorMotion, type CursorMotion } from './agent-cursor-motion-plan'
-import { createCursorElement, playPressRing, writeCursorFrame } from './agent-cursor-elements'
+import {
+  createCursorElement,
+  createPressRingTracker,
+  writeCursorFrame,
+  type AgentCursorController,
+  type AgentCursorOptions
+} from './agent-cursor-elements'
+
+export type { AgentCursorController }
 
 const STEP_S = 1 / 240
 const MAX_FRAME_S = 1 / 15
@@ -34,26 +42,13 @@ const IDLE_OPACITY = '0.5'
 
 const lerp = (from: number, to: number, t: number): number => from + (to - from) * t
 
-export type AgentCursorController = {
-  /** Moves to a point in layer px; `onArrived(sequence)` fires once it has landed. */
-  moveTo: (target: CursorPoint, sequence: number) => void
-  /** Plays the press ring at the cursor's tip. */
-  press: () => void
-  /** Fades in or out without moving. Hidden cursors snap to their next target. */
-  setVisible: (visible: boolean) => void
-  destroy: () => void
-}
-
 /** Builds the cursor inside `layer`, which must cover the page exactly. */
 export function createAgentCursor(
   layer: HTMLElement,
-  options: {
-    onArrived: (sequence: number) => void
-    reducedMotion: () => boolean
-    onHidden?: () => void
-  }
+  options: AgentCursorOptions
 ): AgentCursorController {
   const { cursor, glyph } = createCursorElement(layer)
+  const pressRings = createPressRingTracker(layer, options.onPressRingsSettled)
 
   const x = new Spring(0, POSITION)
   const y = new Spring(0, POSITION)
@@ -95,11 +90,15 @@ export function createAgentCursor(
     heading.snap(CURSOR_REST_HEADING_DEG)
   }
 
-  const markActive = (): void => {
+  const clearIdleTimer = (): void => {
     if (idleTimer) {
       clearTimeout(idleTimer)
       idleTimer = null
     }
+  }
+
+  const markActive = (): void => {
+    clearIdleTimer()
     glyph.style.opacity = '1'
   }
 
@@ -282,8 +281,9 @@ export function createAgentCursor(
     },
     press() {
       markActive()
-      playPressRing(layer, point, options.reducedMotion())
+      pressRings.play(point, options.reducedMotion())
     },
+    hasActivePressRings: pressRings.hasActive,
     setVisible(visible) {
       visibility.target = visible ? 1 : 0
       notifyHiddenOnSettle = !visible
@@ -309,13 +309,12 @@ export function createAgentCursor(
     },
     destroy() {
       destroyed = true
+      pressRings.reset()
       notifyHiddenOnSettle = false
       if (frame !== null) {
         cancelAnimationFrame(frame)
       }
-      if (idleTimer) {
-        clearTimeout(idleTimer)
-      }
+      clearIdleTimer()
       cursor.remove()
     }
   }

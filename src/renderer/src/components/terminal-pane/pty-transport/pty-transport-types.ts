@@ -130,6 +130,9 @@ export type PtyConnectResult = TerminalLaunchResult & {
   sessionExpired?: boolean
   coldRestore?: TerminalColdRestore
   replay?: string
+  /** Capture grid for `replay` when known by the relay/host. */
+  replayCols?: number
+  replayRows?: number
   startupCwdFallback?: { kind: 'worktree'; cwd: string }
   /** Main declined an unverifiable provider-session resume and launched fresh. */
   agentResumeUnavailable?: true

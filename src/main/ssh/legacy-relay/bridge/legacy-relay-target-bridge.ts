@@ -98,9 +98,16 @@ export class LegacyRelayTargetBridge {
     const acquisitionId = ++lastAcquisitionId
     this.attached.set(ptyId, (this.attached.get(ptyId) ?? new Set()).add(acquisitionId))
     try {
-      const { replay } = await client.attach(pane.relayPtyId, atSnapshot)
+      const { replay, cols, rows } = await client.attach(pane.relayPtyId, atSnapshot)
+      const resolvedCols = cols ?? pane.listed?.cols
+      const resolvedRows = rows ?? pane.listed?.rows
       this.attachFailing = false
-      return { status: 'attached', replay, acquisitionId }
+      return {
+        status: 'attached',
+        replay,
+        acquisitionId,
+        ...(resolvedCols && resolvedRows ? { cols: resolvedCols, rows: resolvedRows } : {})
+      }
     } catch (error) {
       this.detach(ptyId, acquisitionId)
       if (PROVEN_EXITED.test(error instanceof Error ? error.message : String(error))) {

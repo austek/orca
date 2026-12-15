@@ -45,6 +45,7 @@ import {
 import { EMPTY_AGENT_OPTIONS, EMPTY_MENU_OPTIONS } from './tab-create-entry-empty-options'
 import type { TabEntryActionClassification } from './tab-create-entry-classifier'
 import type { TabBarCreateEntryProps } from './tab-create-entry-props'
+import { primeTerminalWebglIfEnabled } from '@/app-shell/startup/prime-terminal-webgl-for-mount'
 import { useTranslate } from '@/i18n/use-translate'
 
 export default function TabBarCreateEntry(props: TabBarCreateEntryProps): React.JSX.Element {
@@ -86,6 +87,11 @@ function TabBarCreateEntrySession({
     },
     []
   )
+  useEffect(() => {
+    if (menuOpen) {
+      primeTerminalWebglIfEnabled()
+    }
+  }, [menuOpen])
   const fileList = useRuntimeFileListForWorktree({ enabled: menuOpen, worktreeId })
   const rawQueryOversized = isQuickOpenQueryTooLarge(query)
   const forcedSearch = parseForcedSearchQuery(query)

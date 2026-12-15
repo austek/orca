@@ -36,6 +36,10 @@ export class LegacyRelayReattachRepaint {
     }
   }
 
+  sizeFor(ptyId: string): PtySize | null {
+    return this.sizes.get(ptyId) ?? null
+  }
+
   forget(ptyId: string): void {
     this.sizes.delete(ptyId)
     this.owed.delete(ptyId)

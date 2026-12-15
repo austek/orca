@@ -58,6 +58,8 @@ export type LegacyRelayPty = {
   /** The relay's own claims about the process; the bridge checks them against desktop records. */
   incarnationId?: string
   terminalHandle?: string
+  cols?: number
+  rows?: number
 }
 
 type DataListener = (relayPtyId: string, data: string) => void
@@ -77,6 +79,8 @@ const OwnerGrantSchema = lazyZodSchema(() =>
   })
 )
 
+const positiveGridDim = () => z.number().int().positive().max(10_000).optional().catch(undefined)
+
 const PtyRowSchema = lazyZodSchema(() =>
   z.object({
     id: z.string().min(1),
@@ -84,17 +88,29 @@ const PtyRowSchema = lazyZodSchema(() =>
     title: z.string().optional().catch(undefined),
     worktreeId: z.string().optional().catch(undefined),
     incarnationId: z.string().min(1).max(512).optional().catch(undefined),
-    terminalHandle: z.string().min(1).max(512).optional().catch(undefined)
+    terminalHandle: z.string().min(1).max(512).optional().catch(undefined),
+    cols: positiveGridDim(),
+    rows: positiveGridDim()
   })
 )
 
 const AttachResultSchema = lazyZodSchema(() =>
-  z.object({ replay: z.string().optional().catch(undefined) }).nullable()
+  z
+    .object({
+      replay: z.string().optional().catch(undefined),
+      cols: positiveGridDim(),
+      rows: positiveGridDim()
+    })
+    .nullable()
 )
 
-function replayOf(result: unknown): string {
+function parseAttachPayload(result: unknown): { replay: string; cols?: number; rows?: number } {
   const parsed = AttachResultSchema.safeParse(result)
-  return (parsed.success ? parsed.data?.replay : undefined) ?? ''
+  const data = parsed.success ? parsed.data : null
+  return {
+    replay: data?.replay ?? '',
+    ...(data?.cols && data?.rows ? { cols: data.cols, rows: data.rows } : {})
+  }
 }
 
 function parseOwnerGrant(value: unknown): LegacyRelayOwnerClaim {
@@ -114,7 +130,7 @@ function parsePtyList(value: unknown): LegacyRelayPty[] {
     if (!parsed.success) {
       return []
     }
-    const { id, cwd, title, worktreeId, incarnationId, terminalHandle } = parsed.data
+    const { id, cwd, title, worktreeId, incarnationId, terminalHandle, cols, rows } = parsed.data
     return [
       {
         relayPtyId: id,
@@ -122,7 +138,8 @@ function parsePtyList(value: unknown): LegacyRelayPty[] {
         ...(title === undefined ? {} : { title }),
         ...(worktreeId === undefined ? {} : { worktreeId }),
         ...(incarnationId === undefined ? {} : { incarnationId }),
-        ...(terminalHandle === undefined ? {} : { terminalHandle })
+        ...(terminalHandle === undefined ? {} : { terminalHandle }),
+        ...(cols !== undefined && rows !== undefined ? { cols, rows } : {})
       }
     ]
   })
@@ -188,16 +205,18 @@ export class LegacyRelayClient {
   async attach(
     relayPtyId: string,
     atSnapshot?: (replay: string) => void
-  ): Promise<{ replay: string }> {
+  ): Promise<{ replay: string; cols?: number; rows?: number }> {
     const result = await this.mux.request(
       'pty.attach',
       { id: relayPtyId, suppressReplayNotification: true, requireReplay: true },
       {
         timeoutMs: REQUEST_TIMEOUT_MS,
-        ...(atSnapshot ? { beforeResolve: (value: unknown) => atSnapshot(replayOf(value)) } : {})
+        ...(atSnapshot
+          ? { beforeResolve: (value: unknown) => atSnapshot(parseAttachPayload(value).replay) }
+          : {})
       }
     )
-    return { replay: replayOf(result) }
+    return parseAttachPayload(result)
   }
 
   write(relayPtyId: string, data: string): void {

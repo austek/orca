@@ -1,3 +1,4 @@
+import { primeTerminalWebglForGpuSetting } from '@/lib/pane-manager/terminal-rendering/terminal-webgl-addon-loader'
 import { warnIfZCodeCannotOpenSession } from '@/components/terminal-pane/provider-notices/zcode-capability/zcode-missing-tui-notice'
 import { focusTerminalTabSurface } from '@/components/terminal-pane/input/focus/focus-terminal-tab-surface'
 import { clearWorktreeSleepIntent } from '@/lib/workspace/sleep/worktree-sleep-intent'
@@ -41,6 +42,7 @@ export function createTerminalTabCreationActions(
 ): Pick<TerminalSlice, 'createTab'> {
   return {
     createTab: (worktreeId, targetGroupId, shellOverride, options) => {
+      primeTerminalWebglForGpuSetting(get().settings?.terminalGpuAcceleration)
       let tab!: TerminalTab
       const split = options?.split
       const splitGroupId = split ? createBrowserUuid() : undefined

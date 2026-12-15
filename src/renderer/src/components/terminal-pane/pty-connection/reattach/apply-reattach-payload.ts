@@ -23,7 +23,8 @@ import { mainStartsPane } from '../spawn/main-starts-pane'
 import {
   fitReattachedPaneToGrid,
   noteReattachAltFrameSkip,
-  readColdRestoreDestinationRows
+  readColdRestoreDestinationRows,
+  resizeTerminalForStructuralReplay
 } from './reattach-grid-fit'
 
 import type { ReattachPayloadContext } from './reattach-payload-context'
@@ -58,17 +59,8 @@ export function createReattachPayloadHandlers(
         ctx.connectResult.snapshotCols,
         ctx.connectResult.snapshotRows
       )
-      if (
-        snapshotDimensions &&
-        (session.pane.terminal.cols !== snapshotDimensions.cols ||
-          session.pane.terminal.rows !== snapshotDimensions.rows)
-      ) {
-        session.suppressStructuralReplayPtyResize = true
-        try {
-          session.pane.terminal.resize(snapshotDimensions.cols, snapshotDimensions.rows)
-        } finally {
-          session.suppressStructuralReplayPtyResize = false
-        }
+      if (snapshotDimensions) {
+        resizeTerminalForStructuralReplay(session, snapshotDimensions.cols, snapshotDimensions.rows)
       }
       session.writeReplayData(
         `${RELEASE_SYNCHRONIZED_OUTPUT}${RESET_GRAPHIC_RENDITION}\x1b[2J\x1b[3J\x1b[H`
@@ -147,17 +139,9 @@ export function createReattachPayloadHandlers(
         })
         const modelCols = modelSnapshot.cols
         const modelRows = modelSnapshot.rows
-        if (
-          hasPositiveTerminalDimensions(modelCols, modelRows) &&
-          (session.pane.terminal.cols !== modelCols || session.pane.terminal.rows !== modelRows)
-        ) {
+        if (hasPositiveTerminalDimensions(modelCols, modelRows)) {
           // Why: replay at the snapshot's own dimensions (see the daemon-snapshot branch, #7279).
-          session.suppressStructuralReplayPtyResize = true
-          try {
-            session.pane.terminal.resize(modelCols, modelRows)
-          } finally {
-            session.suppressStructuralReplayPtyResize = false
-          }
+          resizeTerminalForStructuralReplay(session, modelCols, modelRows)
         }
         session.applySnapshotKittyKeyboardModes(modelData, {
           kittyKeyboardFlags: modelSnapshot.kittyKeyboardFlags,
@@ -208,6 +192,13 @@ export function createReattachPayloadHandlers(
           ackPaintedColdRestore(session, ctx.ptyId)
         }
       } else if (ctx.connectResult?.replay) {
+        const replayDimensions = resolvePositiveTerminalDimensions(
+          ctx.connectResult.replayCols ?? ctx.connectResult.snapshotCols,
+          ctx.connectResult.replayRows ?? ctx.connectResult.snapshotRows
+        )
+        if (replayDimensions) {
+          resizeTerminalForStructuralReplay(session, replayDimensions.cols, replayDimensions.rows)
+        }
         session.rememberReattachPayloadAgentSignal(ctx.connectResult.replay, {
           fullScreenReplay: true
         })
@@ -246,18 +237,13 @@ export function createReattachPayloadHandlers(
         ctx.connectResult.coldRestore.cols,
         ctx.connectResult.coldRestore.rows
       )
-      if (
-        coldRestoreDimensions &&
-        (session.pane.terminal.cols !== coldRestoreDimensions.cols ||
-          session.pane.terminal.rows !== coldRestoreDimensions.rows)
-      ) {
+      if (coldRestoreDimensions) {
         // Why: recovered ANSI cursor positions belong to the checkpoint's grid; keep this layout-only resize from reaching the fresh PTY.
-        session.suppressStructuralReplayPtyResize = true
-        try {
-          session.pane.terminal.resize(coldRestoreDimensions.cols, coldRestoreDimensions.rows)
-        } finally {
-          session.suppressStructuralReplayPtyResize = false
-        }
+        resizeTerminalForStructuralReplay(
+          session,
+          coldRestoreDimensions.cols,
+          coldRestoreDimensions.rows
+        )
       }
       // Guard raw replay queries from auto-replying into the fresh shell (replay-guard.ts).
       session.writeReplayData(

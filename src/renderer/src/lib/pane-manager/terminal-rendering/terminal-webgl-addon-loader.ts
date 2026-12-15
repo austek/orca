@@ -24,6 +24,14 @@ export function primeTerminalWebglAddon(): Promise<void> {
   return loader.prime()
 }
 
+/** Prime the lazy WebGL addon unless GPU acceleration is explicitly disabled. */
+export function primeTerminalWebglForGpuSetting(setting: string | undefined): void {
+  if (setting === 'off') {
+    return
+  }
+  void loader.prime()
+}
+
 export function isTerminalWebglAddonLoadExhausted(): boolean {
   return loader.isExhausted()
 }

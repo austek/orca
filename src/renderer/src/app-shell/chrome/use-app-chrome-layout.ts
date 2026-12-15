@@ -111,7 +111,10 @@ export function useAppChromeLayout() {
     'tabsByWorktree',
     (tabsByWorktree) => (tabsByWorktree[FLOATING_TERMINAL_WORKTREE_ID]?.length ?? 0) > 0
   )
-  const shouldPrimeTerminalWebgl = hasActiveWorktreeTerminalTabs || floatingWorkspaceHasTerminalTabs
+  const shouldPrimeTerminalWebgl =
+    hasActiveWorktreeTerminalTabs ||
+    floatingWorkspaceHasTerminalTabs ||
+    backgroundTerminalMountRequested
   useEffect(() => {
     if (shouldPrimeTerminalWebgl) {
       primeTerminalWebglIfEnabled()

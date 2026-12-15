@@ -1,3 +1,4 @@
+import { primeTerminalWebglIfEnabled } from '@/app-shell/startup/prime-terminal-webgl-for-mount'
 import { BACKGROUND_MOUNT_TERMINAL_WORKTREE_EVENT } from '@/constants/terminal'
 import type { BackgroundMountTerminalWorktreeDetail } from '@/constants/terminal'
 import { parseExecutionHostId } from '../../../../../shared/execution-host/execution-host'
@@ -34,6 +35,7 @@ export function requestBackgroundTerminalWorktreeMount(
   if (!detail.worktreeId) {
     return
   }
+  primeTerminalWebglIfEnabled()
   // Only targeted wakes mark sleeping agents; whole-worktree mounts must not authorize every hidden remount.
   if (detail.tabIds) {
     requestSleepingAgentWakeOnMount(detail.worktreeId, detail.tabIds, detail.wakePaneKey)

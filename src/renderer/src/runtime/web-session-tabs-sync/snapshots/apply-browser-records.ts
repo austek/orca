@@ -121,9 +121,6 @@ export function applyBrowserRecordUpdates(context: BrowserRecordContext) {
     initializationPresentation
   } of mirroredBrowserTabs) {
     if (previousPage) {
-      if (previousPage.id !== page.id) {
-        forgetBrowserAgentPage(previousPage.id)
-      }
       if (preservesLoading) {
         preserveBrowserPageLoadingOwner(previousPage, page)
       } else {

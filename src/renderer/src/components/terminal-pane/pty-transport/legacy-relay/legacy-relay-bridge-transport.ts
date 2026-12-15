@@ -201,7 +201,12 @@ export function createLegacyRelayBridgeTransport(ptyId: string, inner: PtyTransp
       return { id: ptyId, isReattach: true, replay: '' }
     }
     adoptViewer(seq, result.acquisitionId)
-    return { id: ptyId, isReattach: true, replay: result.replay }
+    return {
+      id: ptyId,
+      isReattach: true,
+      replay: result.replay,
+      ...(result.cols && result.rows ? { replayCols: result.cols, replayRows: result.rows } : {})
+    }
   }
 
   const bridged = (): boolean => mode === 'bridge'
